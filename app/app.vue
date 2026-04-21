@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, ref} from 'vue'
+import {computed, onMounted, ref, watch} from 'vue'
 
 const colorMode = useColorMode()
 
@@ -53,8 +53,13 @@ const yearLabel = computed(() => activeMonth.value.getFullYear())
 const todayKey = buildDateKey(today)
 const scheduleYear = today.getFullYear()
 
-const upperShiftStartKey = `${scheduleYear}-04-14`
-const lowerShiftStartKey = `${scheduleYear}-04-17`
+const defaultUpperShiftStartKey = `${scheduleYear}-04-14`
+const defaultLowerShiftStartKey = `${scheduleYear}-04-17`
+const upperShiftStartStorageKey = 'work-schedule.upperShiftStartKey'
+const lowerShiftStartStorageKey = 'work-schedule.lowerShiftStartKey'
+
+const upperShiftStartKey = ref(defaultUpperShiftStartKey)
+const lowerShiftStartKey = ref(defaultLowerShiftStartKey)
 
 const shiftCycle: ShiftState[] = [
   {label: 'день', color: 'warning'},
@@ -135,6 +140,19 @@ function parseDateKeyAsUtcMs(isoDate: string): number {
   return Date.UTC(year, month - 1, day)
 }
 
+function isValidDateKey(isoDate: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+    return false
+  }
+
+  const [year, month, day] = isoDate.split('-').map(Number)
+  const parsed = new Date(Date.UTC(year, month - 1, day))
+
+  return parsed.getUTCFullYear() === year
+      && parsed.getUTCMonth() === month - 1
+      && parsed.getUTCDate() === day
+}
+
 function getShiftByDate(isoDate: string, startDateKey: string): ShiftState {
   const dateMs = parseDateKeyAsUtcMs(isoDate)
   const startMs = parseDateKeyAsUtcMs(startDateKey)
@@ -144,16 +162,65 @@ function getShiftByDate(isoDate: string, startDateKey: string): ShiftState {
 }
 
 function getUpperShift(isoDate: string): ShiftState {
-  return getShiftByDate(isoDate, upperShiftStartKey)
+  return getShiftByDate(isoDate, upperShiftStartKey.value)
 }
 
 function getLowerShift(isoDate: string): ShiftState {
-  return getShiftByDate(isoDate, lowerShiftStartKey)
+  return getShiftByDate(isoDate, lowerShiftStartKey.value)
 }
+
+function resetShiftStartKeys(): void {
+  upperShiftStartKey.value = defaultUpperShiftStartKey
+  lowerShiftStartKey.value = defaultLowerShiftStartKey
+}
+
+onMounted(() => {
+  try {
+    const savedUpperShiftStartKey = localStorage.getItem(upperShiftStartStorageKey)
+    const savedLowerShiftStartKey = localStorage.getItem(lowerShiftStartStorageKey)
+
+    if (savedUpperShiftStartKey && isValidDateKey(savedUpperShiftStartKey)) {
+      upperShiftStartKey.value = savedUpperShiftStartKey
+    }
+
+    if (savedLowerShiftStartKey && isValidDateKey(savedLowerShiftStartKey)) {
+      lowerShiftStartKey.value = savedLowerShiftStartKey
+    }
+  } catch {
+    upperShiftStartKey.value = defaultUpperShiftStartKey
+    lowerShiftStartKey.value = defaultLowerShiftStartKey
+  }
+})
+
+watch(upperShiftStartKey, (value) => {
+  if (!isValidDateKey(value)) {
+    upperShiftStartKey.value = defaultUpperShiftStartKey
+    return
+  }
+
+  try {
+    localStorage.setItem(upperShiftStartStorageKey, value)
+  } catch {
+    // ignore storage write errors (private mode / storage disabled)
+  }
+})
+
+watch(lowerShiftStartKey, (value) => {
+  if (!isValidDateKey(value)) {
+    lowerShiftStartKey.value = defaultLowerShiftStartKey
+    return
+  }
+
+  try {
+    localStorage.setItem(lowerShiftStartStorageKey, value)
+  } catch {
+    // ignore storage write errors (private mode / storage disabled)
+  }
+})
 </script>
 
 <template>
-  <NuxtPwaManifest />
+  <NuxtPwaManifest/>
   <div class="h-screen w-screen overflow-hidden flex flex-col gap-2">
     <div class="flex items-center justify-between">
       <div class="flex items-center gap-2">
@@ -182,7 +249,50 @@ function getLowerShift(isoDate: string): ShiftState {
             @click="nextMonth"
         />
       </div>
-      <div>
+      <div class="flex items-center gap-2">
+        <UModal title="Настройки">
+          <UButton
+              icon="i-ph-gear-bold"
+              variant="soft"
+              color="neutral"
+              size="xl"
+          />
+
+          <template #body>
+            <div class="space-y-4">
+              <p class="text-sm text-muted">
+                Настройте дату старта цикла для каждого пользователя.
+              </p>
+
+              <label class="flex flex-col gap-2">
+                <span class="text-sm font-medium">Верхний пользователь</span>
+                <input
+                    v-model="upperShiftStartKey"
+                    type="date"
+                    class="w-full rounded-md border border-default px-3 py-2 bg-default"
+                />
+              </label>
+
+              <label class="flex flex-col gap-2">
+                <span class="text-sm font-medium">Нижний пользователь</span>
+                <input
+                    v-model="lowerShiftStartKey"
+                    type="date"
+                    class="w-full rounded-md border border-default px-3 py-2 bg-default"
+                />
+              </label>
+
+              <div class="flex justify-end">
+                <UButton
+                    label="Сбросить"
+                    color="neutral"
+                    variant="soft"
+                    @click="resetShiftStartKeys"
+                />
+              </div>
+            </div>
+          </template>
+        </UModal>
         <UColorModeButton
             variant="soft"
             color="neutral"
@@ -211,7 +321,7 @@ function getLowerShift(isoDate: string): ShiftState {
             class="text-center font-bold p-0 flex flex-col gap-0"
             :class="isToday(cell.isoDate) ? 'ring-2 ring-primary-400/60' : ''"
             color="neutral"
-            :variant="cell.inCurrentMonth ? 'soft' : 'ghost'"
+            variant="soft"
         >
           <UBadge
               size="xl"
