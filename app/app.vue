@@ -11,7 +11,11 @@ useHead({
     {name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover'},
     {key: 'theme-color', name: 'theme-color', content: computed(() => colorMode.value === 'dark' ? '#1c1c1e' : '#ffffff')},
   ],
-  link: [{rel: 'icon', href: '/favicon.ico'}],
+  link: [
+    {rel: 'icon', type: 'image/x-icon', href: '/favicon.ico'},
+    {rel: 'icon', type: 'image/svg+xml', sizes: 'any', href: '/favicon.svg'},
+    {rel: 'apple-touch-icon', sizes: '180x180', href: '/apple-touch-calendar.png'},
+  ],
   htmlAttrs: {lang: 'ru'},
 })
 useSeoMeta({title: 'Календарь · График смен', description: 'Личный график смен и праздники Казахстана'})
