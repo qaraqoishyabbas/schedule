@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onMounted, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {getKazakhstanDay, hasReligiousCalendar} from './utils/kazakhstan-calendar'
 import {getDayEvents} from './utils/calendar-events'
 import {createMonthSwipe} from './utils/month-swipe'
@@ -42,25 +42,54 @@ const year = computed(() => activeMonth.value.getFullYear())
 const selectedTitle = computed(() => new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long'}).format(localDate(selectedDate.value)))
 const selectedSubtitle = computed(() => new Intl.DateTimeFormat('ru-RU', {weekday: 'long', year: 'numeric'}).format(localDate(selectedDate.value)))
 const selectedEvents = computed(() => getDayEvents(selectedDate.value, shiftStartKey.value).filter(event => event.kind !== 'rest'))
-const cells = computed(() => {
-  const first = new Date(year.value, activeMonth.value.getMonth(), 1)
+function monthCells(first: Date) {
   const offset = (first.getDay() + 6) % 7
   return Array.from({length: 42}, (_, index) => {
-    const date = new Date(year.value, activeMonth.value.getMonth(), index - offset + 1)
+    const date = new Date(first.getFullYear(), first.getMonth(), index - offset + 1)
     const isoDate = dateKey(date)
     return {
       day: date.getDate(), isoDate,
-      inCurrentMonth: date.getMonth() === activeMonth.value.getMonth(),
+      inCurrentMonth: date.getMonth() === first.getMonth(),
       ...getKazakhstanDay(isoDate),
       events: getDayEvents(isoDate, shiftStartKey.value),
     }
   })
-})
+}
+const cells = computed(() => monthCells(activeMonth.value))
+const pages = computed(() => [-1, 0, 1].map(offset => {
+  const first = new Date(year.value, activeMonth.value.getMonth() + offset, 1)
+  return {offset, cells: offset ? monthCells(first) : cells.value}
+}))
+const viewport = ref<HTMLElement | null>(null)
+let settleTimer: ReturnType<typeof setTimeout> | undefined
+function centerMonth() {
+  const el = viewport.value
+  if (el) el.scrollTop = (el.children[1] as HTMLElement).offsetTop
+}
+function settleMonth() {
+  const el = viewport.value
+  if (!el) return
+  const height = (el.children[1] as HTMLElement).offsetTop
+  if (!height) return
+  const offset = Math.floor((el.scrollTop + el.clientHeight / 2) / height) - 1
+  if (Math.abs(offset) !== 1) return
+  // Reuse the three pages without moving the visible dates.
+  el.scrollTop -= offset * height
+  activeMonth.value = new Date(year.value, activeMonth.value.getMonth() + offset, 1)
+}
+function onMonthScroll() {
+  clearTimeout(settleTimer)
+  settleTimer = setTimeout(settleMonth, 100)
+}
+onMounted(centerMonth)
+onBeforeUnmount(() => clearTimeout(settleTimer))
+
 const monthHolidays = computed(() => cells.value.filter(cell => cell.inCurrentMonth && cell.holiday))
 const shiftCount = computed(() => cells.value.filter(cell => cell.inCurrentMonth && cell.events[0]?.kind !== 'rest').length)
 
 function moveMonth(amount: number): void {
   activeMonth.value = new Date(year.value, activeMonth.value.getMonth() + amount, 1)
+  nextTick(centerMonth)
 }
 const monthSwipe = createMonthSwipe()
 let suppressDayClickUntil = 0
@@ -104,6 +133,7 @@ function onCalendarClick(event: MouseEvent): void {
 }
 function goToday(): void {
   activeMonth.value = new Date(today.getFullYear(), today.getMonth(), 1)
+  nextTick(centerMonth)
   selectedDate.value = todayKey
 }
 let dialogTrigger: HTMLElement | null = null
@@ -182,7 +212,7 @@ const validShiftStart = computed({
         </header>
 
         <section class="month-heading" aria-label="Навигация по месяцам">
-          <div><h1><span>{{ monthName }}</span> <span class="heading-year">{{ year }}</span></h1></div>
+          <div><h1 aria-live="polite"><span>{{ monthName }}</span> <span class="heading-year">{{ year }}</span></h1></div>
           <div class="month-controls">
             <span class="month-summary">{{ shiftCount }} смен в этом месяце</span>
             <button class="icon-button month-arrow" aria-label="Предыдущий месяц" @click="moveMonth(-1)"><CalendarIcon name="i-lucide-chevron-left"/></button>
@@ -191,14 +221,16 @@ const validShiftStart = computed({
         </section>
 
         <div class="weekday-row" aria-hidden="true"><span v-for="(weekday, index) in weekdays" :key="weekday" :class="{'weekend-label': index > 4}">{{ weekday }}</span></div>
-        <div class="month-grid" role="group" aria-label="Дни месяца"
+        <div ref="viewport" class="month-viewport" @scroll.passive="onMonthScroll" @scrollend="settleMonth"
              @touchstart.passive="onCalendarTouchStart"
              @touchmove="onCalendarTouchMove"
              @touchend="onCalendarTouchEnd"
              @touchcancel="monthSwipe.cancel()"
              @click.capture="onCalendarClick">
+          <div v-for="page in pages" :key="page.offset" class="month-grid"
+               role="group" aria-label="Дни месяца" :inert="page.offset !== 0">
           <button
-            v-for="(cell, index) in cells" :key="cell.isoDate"
+            v-for="(cell, index) in page.cells" :key="cell.isoDate"
             class="day-cell"
             :class="{'outside-month': !cell.inCurrentMonth, 'weekend-cell': index % 7 > 4, 'selected-cell': selectedDate === cell.isoDate, 'today-cell': cell.isoDate === todayKey}"
             :aria-label="dayLabel(cell)" :aria-current="cell.isoDate === todayKey ? 'date' : undefined"
@@ -207,10 +239,12 @@ const validShiftStart = computed({
             <span class="day-number" :class="{'day-off-number': cell.isDayOff}">{{ cell.day }}</span>
             <span class="cell-events">
               <span v-for="event in cell.events.filter(event => event.kind !== 'rest')" :key="event.kind" class="event-badge" :class="`event-${event.kind}`">
-                <CalendarIcon class="event-badge-icon" :name="event.kind === 'day' ? 'i-lucide-sun' : event.kind === 'night' ? 'i-lucide-moon' : 'i-lucide-party-popper'"/><span class="event-text">{{ event.shortTitle }}</span>
+                <CalendarIcon v-if="event.kind !== 'holiday'" class="event-badge-icon" :name="event.kind === 'day' ? 'i-lucide-sun' : 'i-lucide-moon'"/>
+                <span class="event-text">{{ event.shortTitle }}</span>
               </span>
             </span>
           </button>
+          </div>
         </div>
         <p v-if="!hasReligiousCalendar(year)" class="calendar-notice">Дата Курбан айта и дополнительные переносы для {{ year }} года требуют уточнения.</p>
       </main>
